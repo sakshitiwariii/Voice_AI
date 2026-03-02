@@ -1,0 +1,20 @@
+# Node / frontend
+node_modules/
+Frontend/node_modules/
+Frontend/dist/
+
+# Python / backend
+Backend/__pycache__/
+Backend/.venv/
+*.pyc
+
+# Environment / secrets
+.env
+*.env.*
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
