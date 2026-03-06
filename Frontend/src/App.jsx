@@ -3,6 +3,11 @@ import React, { useEffect, useRef, useState } from "react";
 const API_BASE =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 
+// Detect if running inside Capacitor Android native app
+const isNativeAndroid =
+  typeof window !== "undefined" &&
+  window.Capacitor?.getPlatform?.() === "android";
+
 function useSpeechRecognition() {
   const [supported, setSupported] = useState(true);
   const [isRecording, setIsRecording] = useState(false);
@@ -87,14 +92,39 @@ export default function App() {
   const [summaryError, setSummaryError] = useState(null);
   const autoSummarizeOnStop = useRef(false);
 
-  const toggleRecording = () => {
-    if (!supported) return;
-    if (isRecording) {
-      stop();
-    } else {
-      start();
-    }
+  const handleStartClick = () => {
+    if (!supported || isRecording) return;
+    autoSummarizeOnStop.current = true;
+    start();
   };
+
+  const handleStopClick = () => {
+    if (!supported || !isRecording) return;
+    stop();
+  };
+
+  // Native Android: double-tap volume UP = start, double-tap volume DOWN = stop
+  const volumeTapRef = useRef({ lastTap: 0, lastButton: null });
+  const volumeActionsRef = useRef({ onStart: handleStartClick, onStop: handleStopClick });
+  volumeActionsRef.current = { onStart: handleStartClick, onStop: handleStopClick };
+
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    const DBL_TAP_MS = 500;
+    const handler = (e) => {
+      const button = e.detail?.button;
+      if (button !== "up" && button !== "down") return;
+      const now = Date.now();
+      const { lastTap, lastButton } = volumeTapRef.current;
+      const isDoubleTap = lastButton === button && now - lastTap < DBL_TAP_MS;
+      volumeTapRef.current = { lastTap: now, lastButton: button };
+      if (!isDoubleTap) return;
+      if (button === "up") volumeActionsRef.current.onStart();
+      if (button === "down") volumeActionsRef.current.onStop();
+    };
+    window.addEventListener("volumeButton", handler);
+    return () => window.removeEventListener("volumeButton", handler);
+  }, []);
 
   const summarize = async () => {
     if (!transcript.trim()) return;
@@ -111,7 +141,14 @@ export default function App() {
       });
 
       if (!response.ok) {
-        throw new Error("Summarization failed");
+        let detail = null;
+        try {
+          const maybeJson = await response.json();
+          detail = maybeJson?.detail ?? null;
+        } catch {
+          // ignore JSON parse errors
+        }
+        throw new Error(detail || `Summarization failed (${response.status})`);
       }
 
       const data = await response.json();
@@ -130,13 +167,6 @@ export default function App() {
     }
   }, [isRecording, transcript]);
 
-  const handleMicClick = () => {
-    if (isRecording) {
-      autoSummarizeOnStop.current = true;
-    }
-    toggleRecording();
-  };
-
   const statusMessage = (() => {
     if (!supported) {
       return "Speech recognition is not supported in this browser. Try Chrome on desktop.";
@@ -145,15 +175,19 @@ export default function App() {
       return `Speech error: ${speechError}`;
     }
     if (loadingSummary) {
-      return "Summarizing with OpenAI…";
+      return "Summarizing…";
     }
     if (isRecording) {
-      return "Listening… speak naturally. Click again to stop.";
+      return isNativeAndroid
+        ? "Listening… Double-tap volume DOWN to stop."
+        : "Listening… speak naturally, then tap Stop.";
     }
     if (transcript) {
       return "Recording stopped. You can refine by clicking Summarize again.";
     }
-    return "Tap the mic to start a live transcription.";
+    return isNativeAndroid
+      ? "Double-tap volume UP to start recording."
+      : "Tap Start to begin a live transcription.";
   })();
 
   return (
@@ -162,12 +196,15 @@ export default function App() {
         <div>
           <div className="title">Voice Notes</div>
           <div className="subtitle">
-            Direct transcription on the left, OpenAI summary on the right.
+            Direct transcription on the left, AI summary on the right.
           </div>
         </div>
         <div className="pill-row">
           <span className="pill">Web Speech API</span>
-          <span className="pill">OpenAI gpt-4.1-mini</span>
+          <span className="pill">Backend summarizer</span>
+          {isNativeAndroid && (
+            <span className="pill">Volume: 2× up = start, 2× down = stop</span>
+          )}
         </div>
       </div>
 
@@ -201,20 +238,30 @@ export default function App() {
       </div>
 
       <div className="controls">
-        <button
-          className={
-            "mic-button" + (isRecording || loadingSummary ? " recording" : "")
-          }
-          onClick={handleMicClick}
-          disabled={!supported || loadingSummary}
-          aria-label={isRecording ? "Stop recording" : "Start recording"}
-        >
-          <span role="img" aria-hidden="true">
-            🎙️
-          </span>
-        </button>
+        <div className="mic-row">
+          <button
+            className={"mic-button start" + (isRecording ? " recording" : "")}
+            onClick={handleStartClick}
+            disabled={!supported || loadingSummary || isRecording}
+            aria-label="Start recording"
+          >
+            <span role="img" aria-hidden="true">
+              🎙️
+            </span>
+          </button>
+          <button
+            className={"mic-button stop" + (!isRecording ? " disabled" : "")}
+            onClick={handleStopClick}
+            disabled={!supported || loadingSummary || !isRecording}
+            aria-label="Stop recording"
+          >
+            <span role="img" aria-hidden="true">
+              🎙️
+            </span>
+          </button>
+        </div>
         <div className="mic-label">
-          {isRecording ? "Tap to stop" : "Tap to record"}
+          {isRecording ? "Tap Stop to finish" : "Tap Start to record"}
         </div>
         <div className="pill-row">
           <button
